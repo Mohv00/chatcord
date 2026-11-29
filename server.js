@@ -73,6 +73,25 @@ function dmKey(a, b) {
   return 'd:' + [a.toLowerCase(), b.toLowerCase()].sort().join('|');
 }
 
+const hash = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function newRecoveryCode() {
+  let c = '';
+  for (let i = 0; i < 12; i++) c += ALPHABET[crypto.randomInt(ALPHABET.length)];
+  return c.match(/.{4}/g).join('-');
+}
+const normCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const failed = new Map(); // pseudo -> { n, until }
+function blocked(key) {
+  const f = failed.get(key);
+  return !!f && f.n >= 5 && Date.now() < f.until;
+}
+function fail(key) {
+  const f = failed.get(key);
+  if (!f || Date.now() > f.until) failed.set(key, { n: 1, until: Date.now() + 10 * 60 * 1000 });
+  else f.n++;
+}
+
 const PSEUDO_RE = /^[\p{L}\p{N}_.\- ]{2,20}$/u;
 const CHAN_RE = /^[a-z0-9_-]{2,24}$/;
 
@@ -96,13 +115,26 @@ async function api(req, res, url) {
                : json(res, 401, { error: 'session inconnue' });
     }
     const pseudo = String(b.pseudo || '').trim().replace(/\s+/g, ' ');
+    if (b.code) { // récupération d'un pseudo existant
+      const key = pseudo.toLowerCase();
+      if (blocked(key)) return json(res, 429, { error: 'Trop d\'essais, réessaie dans 10 minutes' });
+      const u = db.users[key];
+      const code = normCode(b.code);
+      if (!u || !u.recovery || code.length !== 12 || hash(code) !== u.recovery) {
+        fail(key);
+        return json(res, 401, { error: 'Pseudo ou code incorrect' });
+      }
+      failed.delete(key);
+      return json(res, 200, { pseudo: u.pseudo, token: u.token });
+    }
     if (!PSEUDO_RE.test(pseudo)) return json(res, 400, { error: 'Pseudo invalide (2-20 caractères : lettres, chiffres, _ . - espace)' });
-    if (db.users[pseudo.toLowerCase()]) return json(res, 409, { error: 'Pseudo déjà pris' });
+    if (db.users[pseudo.toLowerCase()]) return json(res, 409, { error: 'Pseudo déjà pris. Si c\'est le tien, utilise ton code de récupération.' });
     const token = crypto.randomBytes(24).toString('hex');
-    db.users[pseudo.toLowerCase()] = { pseudo, token };
+    const recoveryCode = newRecoveryCode();
+    db.users[pseudo.toLowerCase()] = { pseudo, token, recovery: hash(normCode(recoveryCode)) };
     save();
     broadcast('users', { users: Object.values(db.users).map((u) => u.pseudo) });
-    return json(res, 200, { pseudo, token });
+    return json(res, 200, { pseudo, token, recoveryCode });
   }
 
   if (req.method === 'GET' && p === '/api/events') {
