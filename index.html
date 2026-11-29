@@ -14,6 +14,9 @@
   #login h1 { margin:0 0 4px; } #login p { color:var(--mute); margin:0 0 16px; }
   input[type=text] { width:100%; padding:10px 12px; border:0; border-radius:6px; background:var(--dark); color:var(--txt); outline:none; }
   .btn { margin-top:12px; width:100%; padding:10px; border:0; border-radius:6px; background:var(--acc); color:#fff; cursor:pointer; }
+  .link { background:none; border:0; color:#00a8fc; cursor:pointer; margin-top:10px; padding:0; }
+  #codeBox { display:none; } #codeBox .code { font:700 22px/1.2 ui-monospace,monospace; letter-spacing:2px; background:var(--dark); padding:14px; border-radius:6px; text-align:center; user-select:all; margin:12px 0; }
+  #logout { float:right; background:none; border:0; color:var(--mute); cursor:pointer; }
   .err { color:#f23f43; min-height:1.2em; margin-top:8px; font-size:13px; }
   #app { display:none; height:100%; }
   #app.on { display:flex; }
@@ -49,9 +52,18 @@
     <h1>Chatcord</h1>
     <p>Choisis un pseudo et c'est parti. Pas d'email, pas de mot de passe.</p>
     <input type="text" id="pseudo" placeholder="Ton pseudo" maxlength="20" autofocus autocomplete="off">
-    <button class="btn">Rejoindre</button>
+    <input type="text" id="code" placeholder="Code de récupération (XXXX-XXXX-XXXX)" maxlength="20" autocomplete="off" style="display:none;margin-top:8px">
+    <button class="btn" id="loginBtn">Rejoindre</button>
+    <button type="button" class="link" id="toggleMode">J'ai déjà un pseudo (code de récupération)</button>
     <div class="err" id="loginErr"></div>
   </form>
+  <div id="codeBox" style="background:var(--side);padding:32px;border-radius:8px;width:min(360px,92vw)">
+    <h2 style="margin:0 0 8px">Note ton code</h2>
+    <p style="color:var(--mute);margin:0">C'est la seule façon de récupérer ton pseudo si tu changes d'appareil ou vides ton navigateur. Il ne sera plus jamais affiché.</p>
+    <div class="code" id="codeVal"></div>
+    <button class="btn" id="copyCode" type="button" style="background:#4e5058">Copier</button>
+    <button class="btn" id="codeOk" type="button">J'ai noté mon code</button>
+  </div>
 </div>
 
 <div id="app">
@@ -96,20 +108,46 @@ async function start() {
   } catch (e) { $('loginErr').textContent = e.message; }
 }
 
+let recoverMode = false;
+$('toggleMode').onclick = () => {
+  recoverMode = !recoverMode;
+  $('code').style.display = recoverMode ? 'block' : 'none';
+  $('loginBtn').textContent = recoverMode ? 'Récupérer mon pseudo' : 'Rejoindre';
+  $('toggleMode').textContent = recoverMode ? 'Nouveau pseudo' : "J'ai déjà un pseudo (code de récupération)";
+  $('loginErr').textContent = '';
+};
+
 $('loginForm').addEventListener('submit', async (e) => {
   e.preventDefault(); $('loginErr').textContent = '';
   try {
-    const d = await post('/api/login', { pseudo: $('pseudo').value });
-    token = d.token; localStorage.setItem('cc_token', token); start();
+    if (recoverMode) {
+      const d = await post('/api/login', { pseudo: $('pseudo').value, code: $('code').value });
+      token = d.token; localStorage.setItem('cc_token', token); start();
+    } else {
+      const d = await post('/api/login', { pseudo: $('pseudo').value });
+      token = d.token; localStorage.setItem('cc_token', token);
+      $('loginForm').style.display = 'none';
+      $('codeVal').textContent = d.recoveryCode;
+      $('codeBox').style.display = 'block';
+    }
   } catch (err) { $('loginErr').textContent = err.message; }
 });
+
+$('copyCode').onclick = async () => {
+  try { await navigator.clipboard.writeText($('codeVal').textContent); $('copyCode').textContent = 'Copié ✓'; }
+  catch (_) { $('copyCode').textContent = 'Sélectionne le code et copie-le'; }
+};
+$('codeOk').onclick = () => { $('codeBox').style.display = 'none'; start(); };
 
 function connect() {
   es = new EventSource('/api/events?token=' + encodeURIComponent(token));
   es.addEventListener('init', (e) => {
     const d = JSON.parse(e.data);
     me = d.me; channels = d.channels; users = d.users; online = new Set(d.online);
-    $('me').textContent = '👤 ' + me;
+    $('me').textContent = '';
+    const lo = document.createElement('button'); lo.id = 'logout'; lo.textContent = 'Quitter';
+    lo.onclick = () => { if (confirm('Te déconnecter ? Garde ton code de récupération pour revenir.')) { localStorage.removeItem('cc_token'); location.reload(); } };
+    $('me').append('👤 ' + me, lo);
     render(); openConv(cur.type, cur.id, true);
   });
   es.addEventListener('channels', (e) => { channels = JSON.parse(e.data).channels; renderSide(); });
