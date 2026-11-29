@@ -36,11 +36,13 @@ Créer un Web Service sur l'hébergeur à partir du repo.
 Pour garder l'historique et les pseudos entre deux déploiements, monter un disque sur /data. Sans disque, les données sont effacées à chaque redéploiement.
 Structure
 chatcord/
+chatcord/
 ├── server.js        serveur HTTP + temps réel (SSE)
 ├── public/
 │   └── index.html   interface
 ├── package.json
 ├── Dockerfile
+└── README.md
 └── README.md
 Limites
 Un pseudo pris est verrouillé : la seule preuve que c'est toi est un jeton stocké dans ton navigateur. Si tu le perds, tu perds le pseudo.
