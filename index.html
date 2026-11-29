@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chatcord</title>
+<style>
+  :root { --bg:#313338; --side:#2b2d31; --dark:#1e1f22; --txt:#dbdee1; --mute:#949ba4; --acc:#5865f2; --hover:#35373c; }
+  * { box-sizing:border-box; }
+  html,body { height:100%; margin:0; background:var(--bg); color:var(--txt); font:15px/1.4 system-ui,sans-serif; }
+  button,input { font:inherit; }
+  #login { height:100%; display:flex; align-items:center; justify-content:center; }
+  #login form { background:var(--side); padding:32px; border-radius:8px; width:min(360px,92vw); }
+  #login h1 { margin:0 0 4px; } #login p { color:var(--mute); margin:0 0 16px; }
+  input[type=text] { width:100%; padding:10px 12px; border:0; border-radius:6px; background:var(--dark); color:var(--txt); outline:none; }
+  .btn { margin-top:12px; width:100%; padding:10px; border:0; border-radius:6px; background:var(--acc); color:#fff; cursor:pointer; }
+  .err { color:#f23f43; min-height:1.2em; margin-top:8px; font-size:13px; }
+  #app { display:none; height:100%; }
+  #app.on { display:flex; }
+  #side { width:240px; background:var(--side); display:flex; flex-direction:column; flex-shrink:0; }
+  #side h3 { margin:0; padding:14px 12px 6px; font-size:12px; text-transform:uppercase; color:var(--mute); display:flex; justify-content:space-between; align-items:center; }
+  #side h3 button { background:none; border:0; color:var(--mute); font-size:18px; cursor:pointer; }
+  .list { overflow-y:auto; padding:0 8px; }
+  #chans { flex:0 1 40%; } #dms { flex:1; }
+  .item { padding:6px 8px; border-radius:4px; color:var(--mute); cursor:pointer; display:flex; align-items:center; gap:8px; }
+  .item:hover { background:var(--hover); color:var(--txt); }
+  .item.sel { background:#404249; color:#fff; }
+  .item .badge { margin-left:auto; background:#f23f43; color:#fff; border-radius:10px; font-size:11px; padding:0 6px; }
+  .dot { width:9px; height:9px; border-radius:50%; background:#80848e; flex-shrink:0; }
+  .dot.on { background:#23a55a; }
+  #me { background:#232428; padding:10px 12px; font-weight:600; }
+  #main { flex:1; display:flex; flex-direction:column; min-width:0; }
+  #head { padding:12px 16px; border-bottom:1px solid #26272b; font-weight:600; display:flex; gap:10px; align-items:center; }
+  #burger { display:none; background:none; border:0; color:var(--txt); font-size:20px; }
+  #msgs { flex:1; overflow-y:auto; padding:12px 16px; }
+  .m { margin:8px 0; } .m b { color:#fff; margin-right:8px; } .m small { color:var(--mute); }
+  .m div { white-space:pre-wrap; word-break:break-word; }
+  #form { padding:0 16px 16px; }
+  #form input { padding:12px; border-radius:8px; background:#383a40; }
+  @media (max-width:700px) {
+    #side { position:fixed; inset:0 auto 0 0; z-index:5; transform:translateX(-100%); transition:.2s; }
+    #side.open { transform:none; } #burger { display:block; }
+  }
+</style>
+</head>
+<body>
+<div id="login">
+  <form id="loginForm">
+    <h1>Chatcord</h1>
+    <p>Choisis un pseudo et c'est parti. Pas d'email, pas de mot de passe.</p>
+    <input type="text" id="pseudo" placeholder="Ton pseudo" maxlength="20" autofocus autocomplete="off">
+    <button class="btn">Rejoindre</button>
+    <div class="err" id="loginErr"></div>
+  </form>
+</div>
+
+<div id="app">
+  <aside id="side">
+    <h3>Canaux <button id="addChan" title="Créer un canal">+</button></h3>
+    <div class="list" id="chans"></div>
+    <h3>Messages privés</h3>
+    <div class="list" id="dms"></div>
+    <div id="me"></div>
+  </aside>
+  <section id="main">
+    <div id="head"><button id="burger">☰</button><span id="title"></span></div>
+    <div id="msgs"></div>
+    <form id="form"><input type="text" id="input" placeholder="Écrire un message…" maxlength="2000" autocomplete="off"></form>
+  </section>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let token = localStorage.getItem('cc_token'), me = null, es = null;
+let channels = [], users = [], online = new Set();
+let cur = { type: 'channel', id: 'general' };
+const store = {}, loaded = {}, unread = {};
+const ck = (t, id) => t === 'channel' ? 'c:' + id : 'd:' + id.toLowerCase();
+
+async function post(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(d.error || 'erreur'), { status: r.status });
+  return d;
+}
+
+async function start() {
+  try {
+    if (token) {
+      try { await post('/api/login', { token }); }
+      catch (e) { if (e.status === 401) { token = null; localStorage.removeItem('cc_token'); } else throw e; }
+    }
+    if (!token) return;
+    $('login').style.display = 'none'; $('app').classList.add('on');
+    connect();
+  } catch (e) { $('loginErr').textContent = e.message; }
+}
+
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault(); $('loginErr').textContent = '';
+  try {
+    const d = await post('/api/login', { pseudo: $('pseudo').value });
+    token = d.token; localStorage.setItem('cc_token', token); start();
+  } catch (err) { $('loginErr').textContent = err.message; }
+});
+
+function connect() {
+  es = new EventSource('/api/events?token=' + encodeURIComponent(token));
+  es.addEventListener('init', (e) => {
+    const d = JSON.parse(e.data);
+    me = d.me; channels = d.channels; users = d.users; online = new Set(d.online);
+    $('me').textContent = '👤 ' + me;
+    render(); openConv(cur.type, cur.id, true);
+  });
+  es.addEventListener('channels', (e) => { channels = JSON.parse(e.data).channels; renderSide(); });
+  es.addEventListener('users', (e) => { users = JSON.parse(e.data).users; renderSide(); });
+  es.addEventListener('presence', (e) => { online = new Set(JSON.parse(e.data).online); renderSide(); });
+  es.addEventListener('message', (e) => {
+    const d = JSON.parse(e.data);
+    let t, id;
+    if (d.type === 'channel') { t = 'channel'; id = d.id; }
+    else { t = 'dm'; id = d.msg.from === me ? d.msg.to : d.msg.from; }
+    const k = ck(t, id);
+    if (loaded[k]) (store[k] ||= []).push(d.msg);
+    if (t === cur.type && id.toLowerCase() === cur.id.toLowerCase()) renderMsgs();
+    else if (d.msg.from !== me) { unread[k] = (unread[k] || 0) + 1; renderSide(); }
+  });
+}
+
+async function openConv(type, id, force) {
+  cur = { type, id };
+  const k = ck(type, id); unread[k] = 0;
+  $('side').classList.remove('open');
+  $('title').textContent = (type === 'channel' ? '# ' : '@ ') + id;
+  $('input').placeholder = 'Écrire à ' + (type === 'channel' ? '#' : '@') + id;
+  renderSide();
+  if (!loaded[k] || force) {
+    const r = await fetch(`/api/history?token=${encodeURIComponent(token)}&type=${type}&id=${encodeURIComponent(id)}`);
+    if (r.ok) { store[k] = (await r.json()).messages; loaded[k] = true; }
+  }
+  renderMsgs();
+  $('input').focus();
+}
+
+function render() { renderSide(); renderMsgs(); }
+
+function renderSide() {
+  const c = $('chans'); c.textContent = '';
+  for (const name of channels) {
+    const k = ck('channel', name);
+    const d = document.createElement('div');
+    d.className = 'item' + (cur.type === 'channel' && cur.id === name ? ' sel' : '');
+    d.textContent = '# ' + name;
+    if (unread[k]) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = unread[k]; d.appendChild(b); }
+    d.onclick = () => openConv('channel', name);
+    c.appendChild(d);
+  }
+  const l = $('dms'); l.textContent = '';
+  const sorted = users.filter((u) => u !== me).sort((a, b) => (online.has(b) - online.has(a)) || a.localeCompare(b));
+  for (const u of sorted) {
+    const k = ck('dm', u);
+    const d = document.createElement('div');
+    d.className = 'item' + (cur.type === 'dm' && cur.id.toLowerCase() === u.toLowerCase() ? ' sel' : '');
+    const dot = document.createElement('span'); dot.className = 'dot' + (online.has(u) ? ' on' : '');
+    const n = document.createElement('span'); n.textContent = u;
+    d.append(dot, n);
+    if (unread[k]) { const b = document.createElement('span'); b.className = 'badge'; b.textContent = unread[k]; d.appendChild(b); }
+    d.onclick = () => openConv('dm', u);
+    l.appendChild(d);
+  }
+}
+
+function renderMsgs() {
+  const box = $('msgs'); box.textContent = '';
+  for (const m of store[ck(cur.type, cur.id)] || []) {
+    const row = document.createElement('div'); row.className = 'm';
+    const who = document.createElement('b'); who.textContent = m.from;
+    const t = document.createElement('small'); t.textContent = new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const body = document.createElement('div'); body.textContent = m.text;
+    row.append(who, t, body); box.appendChild(row);
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+$('form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const text = $('input').value.trim(); if (!text) return;
+  $('input').value = '';
+  try { await post('/api/send', { token, type: cur.type, id: cur.id, text }); }
+  catch (err) { alert(err.message); $('input').value = text; }
+});
+
+$('addChan').onclick = async () => {
+  const name = prompt('Nom du nouveau canal (a-z, 0-9, - _)');
+  if (!name) return;
+  try { const d = await post('/api/channels', { token, name }); openConv('channel', d.name); }
+  catch (err) { alert(err.message); }
+};
+$('burger').onclick = () => $('side').classList.toggle('open');
+
+start();
+</script>
+</body>
+</html>
